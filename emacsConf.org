@@ -644,7 +644,7 @@ Old font settings:
                    (window-height . fit-window-to-buffer)))
     (setq org-roam-node-display-template (concat "${title:*} " (propertize "${tags:10}" 'face 'org-tag))) (org-roam-db-autosync-mode)
     (require 'org-roam-dailies)
-    (setq org-roam-dailies-directory "journal/")
+    (setq org-roam-dailies-directory "private/journal/")
     (setq org-roam-dailies-capture-templates
           '(("d" "default" entry "%?"
              :target (file+head "%<%Y-%m-%d>.org"
