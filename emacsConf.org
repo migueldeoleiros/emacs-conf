@@ -620,6 +620,8 @@ Old font settings:
     :custom
     (org-roam-directory (file-truename "~/notes"))
     (org-roam-completion-everywhere t)
+    ;; Syncthing conflict copies repeat the IDs of the active file; never index them.
+    (org-roam-file-exclude-regexp '("\\.sync-conflict-" "\\.orgkb\\.tmp\\'" "/\\.stversions/"))
     (org-roam-capture-templates
      '(("d" "default" plain
         "\nLinks: %?"
@@ -686,9 +688,28 @@ Old font settings:
                (org-roam-node-list))))
      #'string=))
 
+  (defvar my/org-roam-external-sync-time nil
+    "Time of the last scan for files changed outside Emacs.")
+
+  (defun my/org-roam-sync-external-changes ()
+    "Update the org-roam DB for files changed on disk since the last scan.
+Syncthing and the org-kb service write notes without Emacs, so
+`org-roam-db-autosync-mode' never sees them (a new task file would stay out
+of the agenda).  This only stats files; unchanged content is skipped by hash."
+    (interactive)
+    (require 'org-roam)
+    (let ((since (or my/org-roam-external-sync-time
+                     (time-subtract before-init-time (days-to-time 1))))
+          (now (current-time)))
+      (dolist (file (org-roam-list-files))
+        (when (time-less-p since (file-attribute-modification-time (file-attributes file)))
+          (org-roam-db-update-file file)))
+      (setq my/org-roam-external-sync-time now)))
+
   (defun my/org-roam-refresh-agenda-list ()
     (interactive)
     (require 'org-roam)
+    (my/org-roam-sync-external-changes)
     (setq org-agenda-files (my/org-roam-list-notes-by-tag "tasks")))
 
   ;; Build the agenda list lazily before org-agenda calls
@@ -728,6 +749,67 @@ Old font settings:
                   time-stamp-end "$"
                   time-stamp-format "\[%Y-%m-%d\]")
       (add-hook 'before-save-hook 'time-stamp nil t))))
+#+end_src
+
+** Shared files (Syncthing, agents)
+Notes are edited by other machines and by agents through the org-kb service, all
+arriving via Syncthing.  Clean buffers follow the file on disk; a buffer with
+unsaved edits is never reverted and Emacs asks before saving over a changed file.
+Syncthing keeps the losing side of a same-file conflict as ~NAME.sync-conflict-...~,
+which hides those edits from the agenda until merged, so warn about them.
+#+begin_src emacs-lisp
+  (setq auto-revert-verbose nil)
+  (global-auto-revert-mode 1)
+
+  (defvar my/org-conflict-last nil "Conflict copies seen at the last check.")
+
+  (defun my/org-conflict-active-file (copy)
+    "Return the active file COPY was split from, or nil."
+    (when (string-match "\\`\\(.*\\)\\.sync-conflict-[^./]*\\(\\..*\\)?\\'" copy)
+      (concat (match-string 1 copy) (or (match-string 2 copy) ""))))
+
+  (defun my/org-conflict-find ()
+    "Syncthing conflict copies of Org files under `org-roam-directory'."
+    (directory-files-recursively
+     (expand-file-name org-roam-directory) "\\.sync-conflict-.*\\.org\\'" nil
+     (lambda (dir) (not (string-match-p "/\\.\\(stversions\\|git\\|stfolder\\)\\'" dir)))))
+
+  (defun my/org-conflict-ediff (copy)
+    "Compare conflict COPY with its active file."
+    (let ((active (my/org-conflict-active-file copy)))
+      (if (and active (file-exists-p active))
+          (ediff-files active copy)
+        (find-file copy))))
+
+  (defun my/org-conflict-check (&optional quiet)
+    "List Syncthing conflict copies.  With QUIET, only speak up about new ones."
+    (interactive)
+    (let* ((found (my/org-conflict-find))
+           (new (seq-difference found my/org-conflict-last #'string=)))
+      (setq my/org-conflict-last found)
+      (cond
+       ((null found) (unless quiet (message "No Syncthing conflict copies.")))
+       ((or (not quiet) new)
+        (let ((buf (get-buffer-create "*Org sync conflicts*")))
+          (with-current-buffer buf
+            (let ((inhibit-read-only t))
+              (erase-buffer)
+              (insert "Syncthing kept one version of these files and set the other aside.\n"
+                      "Edits in the set-aside copy are NOT in your agenda yet.\n"
+                      "RET on a line: compare with ediff, copy over what you need, delete the copy.\n\n")
+              (dolist (c found)
+                (insert-text-button (abbreviate-file-name c)
+                                    'action (lambda (_) (my/org-conflict-ediff c))
+                                    'follow-link t)
+                (insert "\n")))
+            (special-mode))
+          (display-buffer buf)
+          (display-warning 'org (format "%d Org sync conflict(s); see *Org sync conflicts*" (length found))))))
+      found))
+
+  (run-with-timer 60 600 #'my/org-conflict-check t)
+  ;; Catch files that changed while Emacs sat idle.
+  (run-with-idle-timer 300 t #'my/org-roam-sync-external-changes)
 #+end_src
 
 ** org-caldav
