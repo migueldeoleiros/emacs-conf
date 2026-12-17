@@ -6,6 +6,7 @@
 *** https://nickdiego.dev/index.xml
 *** https://drewdevault.com/blog/index.xml
 *** https://blog.vaxry.net/feed
+*** https://nummy.blog/feed.xml
 ** News                                                                :news:
 *** [[https://itsfoss.com/rss/][It's FOSS]]
 ** Projects                                                        :projects:
